@@ -6,6 +6,7 @@ from clean_stem.align import (
     estimate_timing,
     match_words,
     pad_span,
+    synced_timings_off,
     timings_look_wrong,
     tokenize,
 )
@@ -214,3 +215,18 @@ def test_match_words_hears_dropped_g():
     tokens = tokenize("Get your fuckin' hands up")
     timings = match_words(tokens, heard("Get@1.0 your@1.2 fucking@1.4 hands@1.6 up@1.8"), [2])
     assert timings[2][2] == "heard"
+
+
+def test_synced_timings_off_only_when_heard_elsewhere():
+    lines = [SyncedLine(10.0 + 3 * i, text) for i, text in enumerate([
+        "Get your fuckin' hands up", "Get on out of your seats", "All eyes on me, all eyes on me",
+        "Are you feeling nervous?", "Are you having fun?",
+    ])] + [SyncedLine(30.0, "")]
+    words = " ".join(t for line in lines for t in tokenize(line.text)).split()
+
+    def sung(offset):
+        return [TimedWord(w, offset + 10.0 + 0.5 * i, offset + 10.2 + 0.5 * i) for i, w in enumerate(words)]
+
+    assert synced_timings_off(lines, sung(48.0), 345.0)  # a spoken intro the lyrics lack
+    assert not synced_timings_off(lines, sung(0.0), 345.0)
+    assert not synced_timings_off(lines, heard("mm@5 yeah@40 oh@80"), 345.0)  # too little heard to tell

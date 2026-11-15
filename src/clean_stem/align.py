@@ -72,8 +72,13 @@ class FlaggedWord:
 Listener = Callable[[float, float], list[TimedWord]]
 
 _METHOD_RANK = {"heard": 0, "inferred": 1}
-# Below this median line match, synced timings are ignored (see timings_look_wrong).
+# Below this median line match, synced timings are suspect (see timings_look_wrong).
 MIN_LINE_MATCH = 0.5
+# synced_timings_off: runs of at least MIN_RUN lyrics words heard in order, at
+# least MIN_TIMED_WORDS words in all, each heard within TIMING_SLACK s of its line.
+MIN_RUN = 3
+MIN_TIMED_WORDS = 12
+TIMING_SLACK = 2.0
 
 
 def normalize(word: str) -> str:
@@ -101,6 +106,26 @@ def timings_look_wrong(words: list[FlaggedWord]) -> bool:
     lyrics put them."""
     matches = sorted({w.line: w.line_match for w in words}.values())
     return len(matches) >= 2 and matches[len(matches) // 2] < MIN_LINE_MATCH
+
+
+def synced_timings_off(lines: list[SyncedLine], transcript: list[TimedWord], duration: float) -> bool:
+    """Whether the song's own transcript puts the lyrics somewhere other than
+    their synced lines say. Runs of lyrics heard in order are compared with
+    the lines' times; if too little is heard to tell, the timings stand
+    (Whisper just couldn't make out the singing)."""
+    tokens = [(li, t) for li, line in enumerate(lines) for t in tokenize(line.text)]
+    sm = SequenceMatcher(None, [normalize(t) for _, t in tokens], [normalize(w.text) for w in transcript], autojunk=False)
+    inside = total = 0
+    for block in sm.get_matching_blocks():
+        if block.size < MIN_RUN:
+            continue
+        for k in range(block.size):
+            li = tokens[block.a + k][0]
+            line_end = lines[li + 1].time if li + 1 < len(lines) else duration
+            heard = transcript[block.b + k]
+            total += 1
+            inside += lines[li].time - TIMING_SLACK <= heard.start <= line_end + TIMING_SLACK
+    return total >= MIN_TIMED_WORDS and inside < total / 2
 
 
 class Transcriber:

@@ -104,6 +104,7 @@ def locate(path: Path, models: Models, lyrics_mode: str = "auto") -> Located | s
     if track is None:
         return "missing artist/title tags"
 
+    audio = vocals_transcript = None
     fetched = models.lrclib.fetch(track) if lyrics_mode == "auto" else None
     synced = fetched.synced if fetched else []
     if synced:
@@ -121,7 +122,9 @@ def locate(path: Path, models: Models, lyrics_mode: str = "auto") -> Located | s
         separator.prefetch(stereo, separator.sample_rate, align.flagged_windows(synced, track.duration))
         words = align.align_flagged_words(synced, track.duration, [("vocals", vocals), ("mix", mix)])
         if align.timings_look_wrong(words):
-            synced = []  # match the lyrics against the whole song instead, below
+            vocals_transcript = vocals(0.0, track.duration)
+            if align.synced_timings_off(synced, vocals_transcript, track.duration):
+                synced = []  # match the lyrics against the whole song instead, below
     if synced:
         # Catch profanity the lyrics leave out: scan the full mix, then confirm
         # anything unexplained on the vocals.
@@ -148,7 +151,7 @@ def locate(path: Path, models: Models, lyrics_mode: str = "auto") -> Located | s
                 lyrics_text, lyrics_source = plain.text, plain.source
     if lyrics_text is not None and not find_profanity(lyrics_text):
         return Located(track, lyrics_source, [])
-    audio = _AudioSetup(path, models)
+    audio = audio or _AudioSetup(path, models)
     vocals, separator, stems = audio.vocals, audio.separator, audio.stems
     if lyrics_text is None:
         # Cheap check before separating the whole song: the song is clean if
@@ -164,7 +167,8 @@ def locate(path: Path, models: Models, lyrics_mode: str = "auto") -> Located | s
             if len(heard) < scan.INSTRUMENTAL_WORDS_PER_MINUTE * track.duration / 60:
                 return Located(track, "transcript (instrumental)", [])
 
-    vocals_transcript = vocals(0.0, track.duration)
+    if vocals_transcript is None:
+        vocals_transcript = vocals(0.0, track.duration)
     words = scan.locate_without_sync(lyrics_text, vocals_transcript, stems, separator.sample_rate, track.duration)
     if lyrics_text is not None:
         # Without line timings, a word placed only by where its neighbours were
